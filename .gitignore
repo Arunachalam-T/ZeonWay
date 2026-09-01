@@ -1,0 +1,23 @@
+# Environment secrets
+.env
+
+# API response captures (raw, may contain tokens)
+rnd-responses/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Node / Angular
+node_modules/
+dist/
+.angular/
+
+# OS
+.DS_Store
+Thumbs.db
