@@ -28,7 +28,13 @@ load_dotenv(ROOT / ".env")
 # The script auto-detects which mode to use based on what's present in .env.
 CLIENT_ID     = os.getenv("MAPPLS_CLIENT_ID")
 CLIENT_SECRET = os.getenv("MAPPLS_CLIENT_SECRET")
-STATIC_TOKEN  = os.getenv("MAPPLS_ACCESS_TOKEN")
+# .env.example names this MAPPLS_WEB_ACCESS_TOKEN; accept the shorter alias too so
+# either spelling works instead of silently falling through to "no token".
+STATIC_TOKEN  = os.getenv("MAPPLS_WEB_ACCESS_TOKEN") or os.getenv("MAPPLS_ACCESS_TOKEN")
+# CONFIRMED: routing lives on apis.mappls.com/advancedmaps/v1/<REST key>/... — it
+# rejects the OAuth bearer (401 "Token was not recognised") in both header and
+# query form. It needs the static REST key embedded in the URL path instead.
+REST_KEY      = os.getenv("MAPPLS_ACCESS_TOKEN") or os.getenv("MAPPLS_WEB_ACCESS_TOKEN")
 
 OUT_DIR = ROOT / "rnd-responses"
 OUT_DIR.mkdir(exist_ok=True)
@@ -148,49 +154,35 @@ def step3_geocode(token: str) -> dict | None:
 # ---------------------------------------------------------------------------
 def step4_route(token: str) -> dict | None:
     section("Step 4 — Route Chennai → Bengaluru")
-    # Chennai: 13.0827, 80.2707   |   Bengaluru: 12.9716, 77.5946
+    # CONFIRMED by probe matrix (rnd-responses/s2_probe_matrix.json):
+    #   ✔ https://apis.mappls.com/advancedmaps/v1/<REST_KEY>/route_adv/driving/<coords>
+    #   ✘ https://route.mappls.com/route/direction/route_adv/...   → 401 Invalid Token
+    #   ✘ https://route.mappls.com/routev2/direction/route          → 401 Invalid Token
+    # Routing authenticates with the static REST key in the URL path, NOT the OAuth
+    # bearer — the opposite of the atlas endpoints used in steps 3 and 5.
     #
-    # CONFIRMED from docs: two documented patterns exist —
-    #   (A) route_adv:  GET https://route.mappls.com/route/direction/route_adv/driving/{origin};{destination}
-    #   (B) routev2:    GET https://route.mappls.com/routev2/direction/route?locations=...
-    # Both pass auth as ?access_token=<token> query param, NOT as Bearer header.
-    # We try (A) first; (B) is the fallback below.
-    # The exact response envelope ('routes', 'trip', or other) is UNVERIFIED —
-    # we inspect all top-level keys and save the raw response regardless.
-    #
-    # FIX: booleans must be lowercase strings ("false"/"true") or 0/1
-    # because requests serialises Python True/False as "True"/"False" which
-    # most APIs reject or silently ignore.
+    # CONFIRMED coordinate order is lng,lat (OSRM convention). Passing lat,lng also
+    # returns HTTP 200 but silently routes to the wrong place: Chennai→Bengaluru came
+    # back as 19.2 km instead of 347.3 km. Do not swap these.
+    if not REST_KEY:
+        print(f"  {FAIL} MAPPLS_ACCESS_TOKEN (REST key) required for routing — skipping")
+        return None
 
-    origin      = "13.0827,80.2707"
-    destination = "12.9716,77.5946"
-    # CONFIRMED: OAuth2 bearer token is what works. Use it as Authorization header.
-    headers = {"Authorization": f"Bearer {token}"}
-
-    # --- Attempt A: route_adv (path-param style) ---
-    url_a = f"https://route.mappls.com/route/direction/route_adv/driving/{origin};{destination}"
-    params_a = {
+    origin      = "80.2707,13.0827"   # Chennai   (lng,lat)
+    destination = "77.5946,12.9716"   # Bengaluru (lng,lat)
+    url = (f"https://apis.mappls.com/advancedmaps/v1/{REST_KEY}"
+           f"/route_adv/driving/{origin};{destination}")
+    params = {
         "geometries":   "polyline",
         "overview":     "full",
-        "alternatives": 0,
-        "steps":        0,
+        # CONFIRMED: these must be the lowercase strings "false"/"true". Numeric 0
+        # is rejected with 412 InvalidQuery ("Query string of steps=0 malformed").
+        "alternatives": "false",
+        "steps":        "false",
     }
-    resp = requests.get(url_a, params=params_a, headers=headers, timeout=20)
-    print(f"  Attempt A (route_adv): HTTP {resp.status_code}")
+    resp = requests.get(url, params=params, timeout=30)
+    print(f"  HTTP {resp.status_code}  (advancedmaps route_adv, REST key in path)")
 
-    # --- Attempt B: routev2 (query-param style) ---
-    if resp.status_code not in (200, 201):
-        url_b = "https://route.mappls.com/routev2/direction/route"
-        params_b = {
-            "locations":    f"{origin};{destination}",
-            "profile":      "driving",
-            "geometries":   "polyline",
-            "overview":     "full",
-            "alternatives": 0,
-            "steps":        0,
-        }
-        resp = requests.get(url_b, params=params_b, headers=headers, timeout=20)
-        print(f"  Attempt B (routev2):  HTTP {resp.status_code}")
 
     try:
         body = resp.json()
@@ -334,32 +326,60 @@ def step6_poi_along_route(token: str, route_data: dict | None) -> None:
     #   5. Removed manually set Content-Type header (requests sets it + boundary automatically)
 
     url = "https://atlas.mappls.com/api/places/along_route"
-    # CONFIRMED: OAuth2 bearer token. Append as query param for POST since form-data body
-    # is already used for the route path payload.
-    full_url = f"{url}?access_token={token}"
-    form_data = {
-        "geometries": "polyline5",
-        "path":       geom,
-    }
-    resp = requests.post(full_url, data=form_data, timeout=20)
-    print(f"  HTTP {resp.status_code}")
-    try:
-        body = resp.json()
-    except Exception:
-        print(f"  {FAIL} Non-JSON: {resp.text[:300]}")
-        body = {}
+    # atlas endpoints authenticate with the OAuth bearer header (confirmed in steps 3
+    # and 5). Only the advancedmaps routing host uses the REST key in the path.
+    #
+    # CONFIRMED: `category` and `buffer` are REQUIRED. Without them the endpoint
+    # returns HTTP 400 with a zero-length body regardless of path length — that empty
+    # 400 is the whole error message, so it is easy to misread as a payload problem.
+    # With them, the full 19,641-char Chennai→Bengaluru polyline is accepted.
+    # The response envelope is `suggestedPOIs` (not `suggestedLocations`) and each
+    # item keys its identifier as `place_id`, not `eLoc`.
+    headers  = {"Authorization": f"Bearer {token}"}
+    results  = []
+    page, total_pages = 1, 1
+    body: dict = {}
 
-    save("step6_poi_along_route.json", body)
+    while page <= total_pages:
+        resp = requests.post(url, data={
+            "geometries": "polyline5",
+            "path":       geom,
+            "category":   "TRNECS",   # Mappls category code for EV charging
+            "buffer":     "1000",     # metres either side of the corridor
+            "page":       page,
+        }, headers=headers, timeout=40)
+        if page == 1:
+            print(f"  HTTP {resp.status_code}")
+        if resp.status_code != 200:
+            print(f"  {FAIL} HTTP {resp.status_code}, body length {len(resp.text)}: "
+                  f"{resp.text[:200] or '<empty>'}")
+            break
+        try:
+            body = resp.json()
+        except Exception:
+            print(f"  {FAIL} Non-JSON: {resp.text[:300]}")
+            body = {}
+            break
+        batch = body.get("suggestedPOIs") or []
+        results.extend(batch)
+        info = body.get("pageInfo") or {}
+        total_pages = min(info.get("totalPages", 1), 10)   # cap page walk
+        print(f"  {INFO} page {page}/{total_pages}: {len(batch)} POI(s)")
+        page += 1
 
-    results = body.get("suggestedLocations") or body.get("result") or body.get("results") or []
+    save("step6_poi_along_route.json", {"collected": results, "lastPageInfo": body.get("pageInfo")})
+
     if results:
-        print(f"  {PASS} {len(results)} station(s) found along route")
-        print(f"       First: {results[0].get('placeName') or results[0].get('name')}")
-        print(f"       Top-level response keys: {list(body.keys())}")
-        print(f"       (check rnd-responses/step6_poi_along_route.json for pagination info)")
+        # Deduplicate across pages by place_id — the corridor search can repeat POIs.
+        unique = {r.get("place_id") or r.get("eLoc"): r for r in results}
+        print(f"  {PASS} {len(results)} POI(s) collected, {len(unique)} unique along route")
+        first = results[0]
+        print(f"       First: {first.get('poi') or first.get('placeName')} "
+              f"({first.get('place_id')}) at {first.get('distance')} m")
+        print(f"       Item keys: {list(first.keys())}")
+        print(f"       Last pageInfo: {body.get('pageInfo')}")
     else:
         print(f"  ⚠  0 results or unrecognised shape. Top-level keys: {list(body.keys())}")
-        print(f"       Body snippet: {json.dumps(body)[:500]}")
         print(f"\n  Falling back to segmented nearby-search strategy…")
         step6_segmented_fallback(token, geom)
 
@@ -438,7 +458,8 @@ def main() -> None:
     section("Summary")
     print(f"  Auth mode:               {mode}")
     print(f"  Token resolved:          Yes ({token[:20]}…)")
-    print(f"  Geocode (Chennai):       {'Yes — lat/lng confirmed' if geo else 'Failed / shape unknown'}")
+    # NOTE: geocode returns eLoc + a structured address but NO latitude/longitude.
+    print(f"  Geocode (Chennai):       {'Yes — eLoc ' + str(geo.get('eloc')) + ' (no lat/lng returned)' if geo else 'Failed / shape unknown'}")
     print(f"  Route (CHN→BLR):         {'Yes — ' + str((route or {}).get('distance_km','?')) + ' km' if route else 'Failed'}")
     print(f"  Nearby EV POI:           {'Yes — ' + str((poi or {}).get('count','?')) + ' result(s)' if poi else 'Failed / 0 results'}")
     print(f"\n  Raw responses saved to:  {OUT_DIR}")
