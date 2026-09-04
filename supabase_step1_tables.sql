@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS public.ev_models (
   max_ac_charging_power_kw NUMERIC(4,1) NOT NULL,
   is_active BOOLEAN DEFAULT true,
   source TEXT NOT NULL,
-  updated_at TIMESTAMPTZ DEFAULT now()
+  updated_at TIMESTAMPTZ DEFAULT now(),
+  -- FIX: prevent duplicate model entries on re-seed
+  UNIQUE (manufacturer, model_name, variant)
 );
 
 -- 3. user_vehicles
@@ -108,7 +110,8 @@ CREATE TABLE IF NOT EXISTS public.trips (
   destination_longitude NUMERIC(9,6) NOT NULL,
   initial_soc NUMERIC(3,1) NOT NULL,
   optimization_mode TEXT NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
 );
 
 -- 9. charging_plan_stops
@@ -122,7 +125,8 @@ CREATE TABLE IF NOT EXISTS public.charging_plan_stops (
   target_soc NUMERIC(3,1) NOT NULL,
   energy_to_charge_kwh NUMERIC(5,2) NOT NULL,
   estimated_charging_time_minutes NUMERIC(5,1) NOT NULL,
-  estimated_cost TEXT,
+  -- FIX: match recommendations.estimated_cost type (NUMERIC not TEXT)
+  estimated_cost NUMERIC(6,2),
   reason_json JSONB NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );

@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS public.ev_models (
   max_ac_charging_power_kw NUMERIC(4,1) NOT NULL,
   is_active BOOLEAN DEFAULT true,
   source TEXT NOT NULL,
-  updated_at TIMESTAMPTZ DEFAULT now()
+  updated_at TIMESTAMPTZ DEFAULT now(),
+  -- Prevents duplicate model rows on re-seed
+  UNIQUE (manufacturer, model_name, variant)
 );
 
 -- Row Level Security: Public read access (reference data)
@@ -168,7 +170,8 @@ CREATE TABLE IF NOT EXISTS public.trips (
   destination_longitude NUMERIC(9,6) NOT NULL,
   initial_soc NUMERIC(3,1) NOT NULL,
   optimization_mode TEXT NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
 );
 
 -- Row Level Security: Users own their trips
@@ -190,7 +193,8 @@ CREATE TABLE IF NOT EXISTS public.charging_plan_stops (
   target_soc NUMERIC(3,1) NOT NULL,
   energy_to_charge_kwh NUMERIC(5,2) NOT NULL,
   estimated_charging_time_minutes NUMERIC(5,1) NOT NULL,
-  estimated_cost TEXT,
+  -- FIX: NUMERIC to match recommendations.estimated_cost (was TEXT)
+  estimated_cost NUMERIC(6,2),
   reason_json JSONB NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );
@@ -232,7 +236,7 @@ CREATE POLICY "Users own their recommendations" ON public.recommendations
 -- ==============================================================
 
 -- Profiles
-CREATE INDEX IF NOT EXISTS idx_profiles_user_id ON public.profiles(user_id);
+-- (No user_id column on profiles — RLS uses auth.uid() = id which hits the PK directly)
 
 -- EV Models (frequently queried by manufacturer/model)
 CREATE INDEX IF NOT EXISTS idx_ev_models_manufacturer ON public.ev_models(manufacturer);
@@ -307,6 +311,10 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+CREATE TRIGGER trigger_user_preferences_updated_at
+BEFORE UPDATE ON public.user_preferences
+FOR EACH ROW EXECUTE FUNCTION public.handle_user_preferences_updated_at();
+
 -- Trips trigger
 CREATE OR REPLACE FUNCTION public.handle_trips_updated_at()
 RETURNS TRIGGER AS $$
@@ -315,6 +323,10 @@ BEGIN
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trigger_trips_updated_at
+BEFORE UPDATE ON public.trips
+FOR EACH ROW EXECUTE FUNCTION public.handle_trips_updated_at();
 
 -- ==============================================================
 -- Summary
