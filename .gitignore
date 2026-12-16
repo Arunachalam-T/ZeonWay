@@ -1,5 +1,13 @@
 # Environment secrets
 .env
+.env.local
+.env.*
+!.env.example
+*.log
+*.sqlite3*
+frontend/out/
+.pytest_cache/
+backend_python/ocm_catalog.json
 
 # API response captures (raw, may contain tokens)
 rnd-responses/

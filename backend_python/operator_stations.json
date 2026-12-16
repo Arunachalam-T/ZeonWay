@@ -1,0 +1,15 @@
+[
+  {
+    "id": "statiq-10027",
+    "name": "Statiq Aavas Hotels & Resort, Ongole",
+    "latitude": 15.638451,
+    "longitude": 80.016657,
+    "source": "Statiq",
+    "sourceUrl": "https://www.statiq.in/Statiq-Aavas-Hotels-%26-Resort-Station-ev-charging-station-id-10027",
+    "listingChecked": "2026-12-16",
+    "membershipRequired": false,
+    "station_connectors": [
+      {"connector_type": "CCS2", "charging_type": "DC", "power_kw": 120, "available_count": null}
+    ]
+  }
+]

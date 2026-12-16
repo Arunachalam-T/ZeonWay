@@ -1,0 +1,74 @@
+name: ZeonWay CI and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: verify-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install test dependencies
+        run: python -m pip install -r backend_python/requirements.txt playwright
+      - name: FastAPI, solver, session and deployment tests
+        working-directory: backend_python
+        env:
+          ZEONWAY_MODE: offline
+        run: python -m pytest -q
+      - name: Verify saved trip isolation on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name zeon-pg -e POSTGRES_PASSWORD=temporary postgres:16-alpine
+          timeout 90 bash -c 'until docker exec zeon-pg pg_isready -h 127.0.0.1 -U postgres; do sleep 2; done'
+          cat deploy/test_schema.sql deploy/saved_trips.sql deploy/test_ownership.sql | docker exec -i zeon-pg psql -v ON_ERROR_STOP=1 -U postgres
+      - name: Build production container including Next.js type checks
+        run: docker build -t zeonway:test .
+      - name: Exercise hosted UI and API with dummy credentials
+        run: |
+          set -euo pipefail
+          docker run -d --name zeon-web -p 127.0.0.1:10000:10000 \
+            -e RENDER_EXTERNAL_URL=https://example.test -e SUPABASE_URL=https://test.invalid \
+            -e SUPABASE_ANON_KEY=test -e MAPPLS_REST_KEY=test -e MAPPLS_CLIENT_ID=test \
+            -e MAPPLS_CLIENT_SECRET=test zeonway:test
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:10000/ready
+          python -m playwright install --with-deps chromium
+          python deploy/smoke.py
+      - name: Show test container logs on failure
+        if: failure()
+        run: docker logs zeon-web || true
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ZEON_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 26
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject superseded releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Deploy tested commit and check public revision
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          RENDER_URL: ${{ vars.RENDER_URL }}
+        run: python3 deploy/release.py
