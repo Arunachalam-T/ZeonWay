@@ -52,7 +52,7 @@ def create_app():
         data=app.state.catalog or {}
         if data.get("country")!="IN" or not data.get("stations"):
             raise HTTPException(503,"Station catalog unavailable")
-        return {"status":"ok","mode":"live","revision":os.getenv("RENDER_GIT_COMMIT","local"),
+        return {"status":"ok","mode":"live","revision":os.getenv("RENDER_GIT_COMMIT") or os.getenv("ZEONWAY_REVISION","local"),
                 "stations":len(data["stations"])}
 
     @app.get("/login",include_in_schema=False)
