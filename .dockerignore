@@ -16,6 +16,9 @@
 !backend_python/operator_stations.json
 !deploy/
 !deploy/india.json
+frontend/.next
+frontend/node_modules
+**/env
 **/.env*
 **/*.log
 **/*.pem

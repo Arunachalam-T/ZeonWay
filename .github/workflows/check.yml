@@ -12,6 +12,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     concurrency:
       group: verify-${{ github.ref }}
       cancel-in-progress: true
@@ -36,7 +38,7 @@ jobs:
           timeout 90 bash -c 'until docker exec zeon-pg pg_isready -h 127.0.0.1 -U postgres; do sleep 2; done'
           cat deploy/test_schema.sql deploy/saved_trips.sql deploy/test_ownership.sql | docker exec -i zeon-pg psql -v ON_ERROR_STOP=1 -U postgres
       - name: Build production container including Next.js type checks
-        run: docker build -t zeonway:test .
+        run: docker build --build-arg ZEONWAY_REVISION="$GITHUB_SHA" -t zeonway:test .
       - name: Exercise hosted UI and API with dummy credentials
         run: |
           set -euo pipefail
@@ -44,12 +46,31 @@ jobs:
             -e RENDER_EXTERNAL_URL=https://example.test -e SUPABASE_URL=https://test.invalid \
             -e SUPABASE_ANON_KEY=test -e MAPPLS_REST_KEY=test -e MAPPLS_CLIENT_ID=test \
             -e MAPPLS_CLIENT_SECRET=test zeonway:test
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:10000/ready
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:10000/ready
           python -m playwright install --with-deps chromium
           python deploy/smoke.py
       - name: Show test container logs on failure
         if: failure()
         run: docker logs zeon-web || true
+      - name: Publish tested image to Docker Hub
+        id: publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DOCKERHUB_USERNAME != ''
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+            echo 'Set the DOCKERHUB_TOKEN repository secret before publishing.' >&2
+            exit 1
+          fi
+          repository="docker.io/${DOCKERHUB_USERNAME}/zeonway"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+          docker tag zeonway:test "$repository:$GITHUB_SHA"
+          docker push "$repository:$GITHUB_SHA" | tee "$RUNNER_TEMP/zeonway-push.log"
+          digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p' "$RUNNER_TEMP/zeonway-push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'image=%s@%s\n' "$repository" "$digest" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: verify
@@ -67,8 +88,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-      - name: Deploy tested commit and check public revision
+      - name: Deploy tested image by digest and check public revision
         env:
+          ZEONWAY_IMAGE: ${{ needs.verify.outputs.image }}
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
           RENDER_URL: ${{ vars.RENDER_URL }}
         run: python3 deploy/release.py

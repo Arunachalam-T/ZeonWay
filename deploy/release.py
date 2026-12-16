@@ -1,21 +1,25 @@
-"""Trigger a tested main commit and verify it served. Never print the secret URL."""
+"""Deploy a tested Docker image and verify the live revision."""
 import json
 import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
-def release(hook,origin,sha):
+def release(hook,origin,sha,image):
     if not re.fullmatch(r"https://api\.render\.com/deploy/srv-[a-z0-9-]+\?key=[A-Za-z0-9_-]+",hook):
         raise SystemExit("Set RENDER_DEPLOY_HOOK to the unmodified service deploy hook")
     if not re.fullmatch(r"https://[a-z0-9-]+\.onrender\.com",origin):
         raise SystemExit("Expected the HTTPS Render URL without a trailing slash")
     if not re.fullmatch("[0-9a-f]{40}",sha):
         raise SystemExit("Invalid commit")
+    if not re.fullmatch(r"docker\.io/[a-z0-9][a-z0-9_-]*/zeonway@sha256:[0-9a-f]{64}", image):
+        raise SystemExit("Expected the published Docker Hub image digest. Check the publish step.")
+    image_query = urllib.parse.urlencode({"imgURL": image})
     try:
-        with urllib.request.urlopen(hook+"&ref="+sha,data=b"",timeout=25) as response:
+        with urllib.request.urlopen(f"{hook}&{image_query}",data=b"",timeout=25) as response:
             if not 200 <= response.status < 300:
                 raise SystemExit("Deploy hook rejected")
     except OSError:
@@ -45,4 +49,4 @@ def release(hook,origin,sha):
 
 
 if __name__=="__main__":
-    release(os.environ["RENDER_DEPLOY_HOOK"],os.environ["RENDER_URL"],os.environ["GITHUB_SHA"])
+    release(os.environ["RENDER_DEPLOY_HOOK"],os.environ["RENDER_URL"],os.environ["GITHUB_SHA"],os.environ["ZEONWAY_IMAGE"])

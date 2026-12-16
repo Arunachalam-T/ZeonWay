@@ -1,4 +1,6 @@
 """Exercise the hosted build with throwaway configuration, never real accounts."""
+import os
+
 from playwright.sync_api import sync_playwright, expect
 
 origin="http://127.0.0.1:10000"
@@ -8,6 +10,8 @@ with sync_playwright() as pw:
     client=page.request
     ready=client.get(origin+"/ready").json()
     assert ready["mode"]=="live" and ready["stations"]>0
+    if expected_revision := os.getenv("GITHUB_SHA"):
+        assert ready["revision"]==expected_revision
     for endpoint in ("vehicles/grouped","saved-trips","auth/session"):
         assert client.get(origin+"/api/v1/"+endpoint).status==401
     assert client.post(origin+"/api/v1/auth/login",data={"email":"x@example.test","password":"test"}).status==403

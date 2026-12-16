@@ -59,6 +59,8 @@ def test_release(monkeypatch):
     hook="https://api.render.com/deploy/srv-test?key=dummy"
     origin="https://test.onrender.com"
     sha="a"*40
+    digest="b"*64
+    image=f"docker.io/demo/zeonway@sha256:{digest}"
     calls=[]
     def fake(url,**kwargs):
         calls.append(url)
@@ -71,7 +73,9 @@ def test_release(monkeypatch):
         return r
     monkeypatch.setattr(module.urllib.request,"urlopen",fake)
     monkeypatch.setattr(module.time,"sleep",lambda _:None)
-    module.release(hook,origin,sha)
-    assert calls==[hook+"&ref="+sha,origin+"/ready",origin+"/ready",origin+"/login",origin+"/api/v1/saved-trips"]
+    module.release(hook,origin,sha,image)
+    assert calls==[hook+f"&imgURL=docker.io%2Fdemo%2Fzeonway%40sha256%3A{digest}",origin+"/ready",origin+"/ready",origin+"/login",origin+"/api/v1/saved-trips"]
     with pytest.raises(SystemExit):
-        module.release(hook,"http://test.invalid",sha)
+        module.release(hook,"http://test.invalid",sha,image)
+    with pytest.raises(SystemExit):
+        module.release(hook,origin,sha,"docker.io/demo/zeonway:latest")

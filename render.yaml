@@ -1,3 +1,4 @@
+# Source-based deployment only. The Docker Hub release workflow requires an Existing Image web service.
 services:
   - type: web
     name: zeonway
