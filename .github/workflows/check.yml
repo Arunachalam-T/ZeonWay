@@ -122,7 +122,23 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: npx --yes vercel@69.6.0 deploy --prod --yes --token "$VERCEL_TOKEN" --env "ZEONWAY_REVISION=$GITHUB_SHA"
+        run: |
+          set -euo pipefail
+          npx --yes vercel@69.6.0 deploy --dry --format=json --token "$VERCEL_TOKEN" > "$RUNNER_TEMP/zeon-vercel-manifest.json"
+          python3 - "$RUNNER_TEMP/zeon-vercel-manifest.json" <<'PY'
+          import json, sys
+          from pathlib import PurePosixPath
+          with open(sys.argv[1]) as manifest:
+              paths = {item['path'] for item in json.load(manifest)['files']}
+          required = {'vercel.json', 'frontend/package.json', 'frontend/src/components/Account.tsx',
+                      'backend_python/vercel_app.py', 'backend_python/requirements.txt', 'backend_python/india.json'}
+          if not required <= paths:
+              raise SystemExit('Vercel upload is missing required source files')
+          for path in paths:
+              if any(part == 'env' or part.startswith('.env') for part in PurePosixPath(path).parts):
+                  raise SystemExit('Vercel upload contains an environment file')
+          PY
+          npx --yes vercel@69.6.0 deploy --prod --yes --token "$VERCEL_TOKEN" --env "ZEONWAY_REVISION=$GITHUB_SHA"
       - name: Verify public deployment revision
         env:
           ZEON_VERCEL_URL: ${{ vars.ZEON_VERCEL_URL }}
