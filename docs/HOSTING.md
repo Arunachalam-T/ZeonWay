@@ -1,5 +1,7 @@
 # ZeonWay hosting on a ₹0 budget
 
+For the Vercel migration and the current deployment procedure, see [Vercel hosting](VERCEL.md). The Render instructions below are retained for the existing service and rollback.
+
 One Render Free web service runs the tested Docker Hub image and serves the exported Next.js app and FastAPI at the same HTTPS origin. Use the assigned onrender.com address and the existing Supabase Free project.
 
 ## Spending controls
@@ -26,6 +28,6 @@ If checks fail, inspect GitHub and Render logs without sharing request URLs or c
 
 ## Operational limits
 
-- The bundled India snapshot is [deploy/india.json](../deploy/india.json). Adapted from [Open Charge Map Contributors](https://openchargemap.org) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and CC0 listings from Salzer Electronics Limited, ChargeX, EVee Buddy and FLASH HUB. Filtered for known compatible plugs, power and listed status. Source URLs are retained per record. Refresh using backend_python/ocm.py locally with OCM_API_KEY and review the resulting snapshot before replacing deploy/india.json. Do not ship API responses or credentials. Check operator listing rights before redistribution. These are catalog listings, not real-time availability.
+- The bundled India snapshot is [backend_python/india.json](../backend_python/india.json). Adapted from [Open Charge Map Contributors](https://openchargemap.org) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and CC0 listings from Salzer Electronics Limited, ChargeX, EVee Buddy and FLASH HUB. Filtered for known compatible plugs, power and listed status. Source URLs are retained per record. Refresh using backend_python/ocm.py locally with OCM_API_KEY and review the resulting snapshot before replacing backend_python/india.json. Do not ship API responses or credentials. Check operator listing rights before redistribution. These are catalog listings, not real-time availability.
 - Keep a single API worker. Rate limits use the direct peer because arbitrary forwarded headers are untrusted. Shared proxy addresses can throttle several users together. Verify limits behind the host before inviting users. Add persistent session management and trusted proxy configuration before scaling.
 - Document location sharing, consent, saved-route retention and deletion. Review RLS on all existing Supabase tables, restrict Mappls credentials, test password recovery and provide a backup and recovery plan before broader public use.

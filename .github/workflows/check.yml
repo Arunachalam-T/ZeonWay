@@ -31,12 +31,15 @@ jobs:
         env:
           ZEONWAY_MODE: offline
         run: python -m pytest -q
-      - name: Verify saved trip isolation on disposable PostgreSQL
+      - name: Verify saved trips and shared sessions on disposable PostgreSQL
         run: |
           set -euo pipefail
-          docker run -d --name zeon-pg -e POSTGRES_PASSWORD=temporary postgres:16-alpine
+          docker run -d --name zeon-pg -p 127.0.0.1:5433:5432 -e POSTGRES_PASSWORD=temporary postgres:16-alpine
           timeout 90 bash -c 'until docker exec zeon-pg pg_isready -h 127.0.0.1 -U postgres; do sleep 2; done'
-          cat deploy/test_schema.sql deploy/saved_trips.sql deploy/test_ownership.sql | docker exec -i zeon-pg psql -v ON_ERROR_STOP=1 -U postgres
+          cat deploy/test_schema.sql deploy/saved_trips.sql deploy/test_ownership.sql deploy/serverless_sessions.sql | docker exec -i zeon-pg psql -v ON_ERROR_STOP=1 -U postgres
+          docker exec zeon-pg psql -v ON_ERROR_STOP=1 -U postgres -c "ALTER ROLE zeonway_runtime LOGIN PASSWORD 'temporary'"
+          cd backend_python
+          ZEON_TEST_DB_URL=postgresql://zeonway_runtime:temporary@127.0.0.1:5433/postgres python -m pytest -q test_shared_sessions.py
       - name: Build production container including Next.js type checks
         run: docker build --build-arg ZEONWAY_REVISION="$GITHUB_SHA" -t zeonway:test .
       - name: Exercise hosted UI and API with dummy credentials
@@ -54,7 +57,7 @@ jobs:
         run: docker logs zeon-web || true
       - name: Publish tested image to Docker Hub
         id: publish
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DOCKERHUB_USERNAME != ''
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DOCKERHUB_USERNAME != '' && vars.ZEON_VERCEL_DEPLOY_ENABLED != 'true'
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -74,7 +77,7 @@ jobs:
 
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ZEON_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ZEON_DEPLOY_ENABLED == 'true' && vars.ZEON_VERCEL_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 26
     concurrency:
@@ -93,4 +96,34 @@ jobs:
           ZEONWAY_IMAGE: ${{ needs.verify.outputs.image }}
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
           RENDER_URL: ${{ vars.RENDER_URL }}
+        run: python3 deploy/release.py
+
+  vercel:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ZEON_VERCEL_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Reject superseded releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Deploy tested source to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: npx --yes vercel@69.6.0 deploy --prod --yes --token "$VERCEL_TOKEN" --env "ZEONWAY_REVISION=$GITHUB_SHA"
+      - name: Verify public deployment revision
+        env:
+          ZEON_VERCEL_URL: ${{ vars.ZEON_VERCEL_URL }}
         run: python3 deploy/release.py

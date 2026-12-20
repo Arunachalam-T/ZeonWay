@@ -24,7 +24,7 @@ export default function Account({signup=false}:{signup?:boolean}) {
   const [notice,setNotice]=useState("")
   const [error,setError]=useState("")
   const [google,setGoogle]=useState(false)
-  const [recovery,setRecovery]=useState<"request"|"reset"|null>(null)
+  const [recovery,setRecovery]=useState<"request"|"reset"|"confirm"|null>(null)
   const [code,setCode]=useState("")
   const [profile,setProfile]=useState(false)
   const [name,setName]=useState("")
@@ -115,6 +115,7 @@ export default function Account({signup=false}:{signup?:boolean}) {
     const password=String(fields.get("password"))
     setNotice("");setError("")
     if(recovery==="request") return accountAction("recover",{email:String(fields.get("email")).trim()})
+    if(recovery==="confirm") return accountAction("resend",{email:String(fields.get("email")).trim()})
     if((signup || recovery==="reset") && password!==fields.get("repeat")) {setError("Passwords do not match.");return}
     if(recovery==="reset") return accountAction("reset",{code,password})
     if(!signup && mode!=="offline")preloadMap()
@@ -183,14 +184,14 @@ export default function Account({signup=false}:{signup?:boolean}) {
       <motion.div initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} className="account-box">
         {recovery ? <>
           <button onClick={()=>{setRecovery(null);setError("");setNotice("");setCode("")}} className="text-teal-300 mb-6">← Back to sign in</button>
-          <h1>{recovery==="reset"?"Choose a password":"Reset your password"}</h1>
-          <p>{recovery==="reset"?"Use at least 12 characters.":"Open the email link in this browser to continue."}</p>
+          <h1>{recovery==="reset"?"Choose a password":recovery==="confirm"?"Resend confirmation":"Reset your password"}</h1>
+          <p>{recovery==="reset"?"Use at least 12 characters.":recovery==="confirm"?"Enter the email used to create your account.":"Open the email link in this browser to continue."}</p>
           <form onSubmit={submit}>
-            {recovery==="request"?<label>Email address<div className="field"><input type="email" name="email" required autoComplete="email"/></div></label>:<>
+            {recovery!=="reset"?<label>Email address<div className="field"><input type="email" name="email" required autoComplete="email"/></div></label>:<>
               <label>New password<div className="field"><input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password"/></div></label>
               <label>Confirm password<div className="field"><input name="repeat" type="password" required maxLength={128} autoComplete="new-password"/></div></label></>}
             {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
-            <button className="go" disabled={busy}>{recovery==="reset"?"Update password":"Send reset link"}</button>
+            <button className="go" disabled={busy}>{recovery==="reset"?"Update password":recovery==="confirm"?"Send confirmation link":"Send reset link"}</button>
           </form>
         </>:<>
         <nav aria-label="Account"><Link href="/login" aria-current={!signup?"page":undefined}>Sign in</Link>
@@ -210,6 +211,7 @@ export default function Account({signup=false}:{signup?:boolean}) {
           <button type="submit" className="go" disabled={busy}>{busy?<LoaderCircle className="animate-spin" size={20}/>:<>{signup?"Create account":"Sign in"} <ArrowRight size={18}/></>}</button>
         </form>
         {!signup && <button className="text-teal-300 mb-4" onClick={()=>{setRecovery("request");setNotice("");setError("")}}>Forgot password?</button>}
+        <button className="block text-teal-300 mb-4" disabled={busy} onClick={()=>{setRecovery("confirm");setNotice("");setError("")}}>Resend confirmation email</button>
         <button className="w-full p-3 rounded-xl border border-slate-600 disabled:text-slate-400 hover:enabled:bg-slate-800" disabled={!google || busy} onClick={()=>accountAction("google",{})}>
           {google?"Continue with Google":"Google sign-in unavailable"}
         </button>

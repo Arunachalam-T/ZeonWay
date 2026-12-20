@@ -19,6 +19,7 @@ def client(monkeypatch):
         assert url.startswith("https://project.invalid/auth/v1/")
         assert kwargs["headers"]["apikey"]=="dummy"
         if url.endswith("/signup"):
+            assert kwargs["params"] == {"redirect_to": HEADERS["origin"]+"/"}
             return httpx.Response(200,json={"id":"1"})
         assert kwargs["params"] == {"grant_type":"password"}
         if kwargs["json"] != FORM:
@@ -121,6 +122,18 @@ def test_profile_and_recovery(client, monkeypatch):
     assert client.post(AUTH+"reset",json=reset,headers=HEADERS).is_success
     assert client.get(AUTH+"session").status_code==401
     assert client.post(AUTH+"reset",json=reset,headers=HEADERS).status_code==400
+
+
+def test_resend_confirmation(client, monkeypatch):
+    import account_flows
+    async def fake(method, path, body=None, token=None, params=None):
+        assert (method, path) == ("POST", "resend")
+        assert body == {"type": "signup", "email": FORM["email"]}
+        assert params == {"redirect_to": HEADERS["origin"]+"/"}
+        return {}
+    monkeypatch.setattr(account_flows, "provider", fake)
+    assert client.post(AUTH+"resend", json={"email": FORM["email"]}, headers=HEADERS).is_success
+    assert client.post(AUTH+"resend", json={"email": FORM["email"]}).status_code == 403
 
 
 @pytest.mark.parametrize("enabled",[True,False])

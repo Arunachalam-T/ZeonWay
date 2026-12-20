@@ -18,12 +18,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from auth import Accounts, require_session, router as accounts_router
+from shared_sessions import account_store
 from account_flows import router as flows_router
 from bookmarks import router as bookmarks_router
 from providers import COLUMNS, Providers, positive, setting
 from solver import Site, solve
 from ocm import CATALOG
 
+CATALOG = Path(os.environ.get("ZEON_CATALOG_PATH", CATALOG))
 OPERATOR_SITES = json.loads(Path(__file__).with_name("operator_stations.json").read_text(encoding="utf8"))
 
 
@@ -50,7 +52,7 @@ EV = dict(id="00000000-0000-4000-8000-000000000001", manufacturer="Synthetic",
 
 @asynccontextmanager
 async def lifespan(app):
-    app.state.accounts = Accounts(offline=MODE == 'offline')
+    app.state.accounts = account_store(offline=MODE == 'offline')
     async with httpx.AsyncClient(timeout=6) as client:
         app.state.providers = Providers(client)
         app.state.catalog = (json.loads(CATALOG.read_text(encoding="utf8"))
@@ -111,6 +113,17 @@ def health():
                                          "updated": app.state.catalog["updated"],
                                          "count": len(app.state.catalog["stations"])}
     return health_info
+
+
+@app.get("/ready", include_in_schema=False)
+async def ready():
+    data = app.state.catalog or {}
+    if MODE != "live" or data.get("country") != "IN" or not data.get("stations"):
+        raise HTTPException(503, "Station catalog unavailable")
+    await run_in_threadpool(app.state.accounts.healthcheck)
+    return {"status": "ok", "mode": "live",
+            "revision": os.getenv("RENDER_GIT_COMMIT") or os.getenv("VERCEL_GIT_COMMIT_SHA") or os.getenv("ZEONWAY_REVISION", "local"),
+            "stations": len(data["stations"])}
 
 
 @protected.get("/api/v1/vehicles")

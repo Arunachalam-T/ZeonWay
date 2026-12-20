@@ -14,8 +14,7 @@
 !backend_python/*.py
 !backend_python/requirements.txt
 !backend_python/operator_stations.json
-!deploy/
-!deploy/india.json
+!backend_python/india.json
 frontend/.next
 frontend/node_modules
 **/env

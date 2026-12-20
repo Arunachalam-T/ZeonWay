@@ -46,15 +46,6 @@ def create_app():
             response.headers["Cache-Control"]="public, max-age=31536000, immutable"
         return response
 
-    @app.get("/ready",include_in_schema=False)
-    async def ready():
-        from fastapi import HTTPException
-        data=app.state.catalog or {}
-        if data.get("country")!="IN" or not data.get("stations"):
-            raise HTTPException(503,"Station catalog unavailable")
-        return {"status":"ok","mode":"live","revision":os.getenv("RENDER_GIT_COMMIT") or os.getenv("ZEONWAY_REVISION","local"),
-                "stations":len(data["stations"])}
-
     @app.get("/login",include_in_schema=False)
     @app.get("/signup",include_in_schema=False)
     async def entry(request: Request):

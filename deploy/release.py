@@ -1,4 +1,4 @@
-"""Deploy a tested Docker image and verify the live revision."""
+"""Deploy a tested Docker image or verify a Vercel production release."""
 import json
 import os
 import re
@@ -24,6 +24,14 @@ def release(hook,origin,sha,image):
                 raise SystemExit("Deploy hook rejected")
     except OSError:
         raise SystemExit("Deploy hook request failed. Check the Render dashboard.") from None
+    verify_deployment(origin,sha)
+
+
+def verify_deployment(origin,sha):
+    if not re.fullmatch(r"https://[a-z0-9][a-z0-9.-]*\.(?:onrender\.com|vercel\.app)",origin):
+        raise SystemExit("Expected the HTTPS production URL without a trailing slash")
+    if not re.fullmatch("[0-9a-f]{40}",sha):
+        raise SystemExit("Invalid commit")
     for _ in range(60):
         time.sleep(15)
         try:
@@ -45,8 +53,11 @@ def release(hook,origin,sha,image):
             raise SystemExit("Anonymous access check failed")
         except (OSError,ValueError):
             continue
-    raise SystemExit("Could not confirm deployed commit. Check Render events and roll back if needed.")
+    raise SystemExit("Could not confirm deployed commit. Check deployment events and roll back if needed.")
 
 
 if __name__=="__main__":
-    release(os.environ["RENDER_DEPLOY_HOOK"],os.environ["RENDER_URL"],os.environ["GITHUB_SHA"],os.environ["ZEONWAY_IMAGE"])
+    if "ZEON_VERCEL_URL" in os.environ:
+        verify_deployment(os.environ["ZEON_VERCEL_URL"],os.environ["GITHUB_SHA"])
+    else:
+        release(os.environ["RENDER_DEPLOY_HOOK"],os.environ["RENDER_URL"],os.environ["GITHUB_SHA"],os.environ["ZEONWAY_IMAGE"])

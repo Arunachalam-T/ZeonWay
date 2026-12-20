@@ -3,6 +3,8 @@
 .env.local
 .env.*
 !.env.example
+env
+.vercel/
 *.log
 *.sqlite3*
 frontend/out/
