@@ -32,7 +32,7 @@ Set the Supabase Authentication **Site URL** and allowed redirect URL to the Ver
 
 The repository's Vercel Git integration is disabled in `vercel.json` so changes are deployed by the verified GitHub Actions workflow. Add the following in GitHub Actions secrets:
 
-- `VERCEL_TOKEN` from Vercel account tokens
+- `VERCEL_SECRET` from Vercel account tokens (`VERCEL_TOKEN` is also supported)
 - `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` from the linked `.vercel/project.json`
 
 Set the repository variable `ZEON_VERCEL_URL` to the HTTPS production origin without a trailing slash. Set `ZEON_VERCEL_DEPLOY_ENABLED` to `true` when these credentials and the database migration are ready. Run **ZeonWay CI and release** on `main` or merge the reviewed migration PR. The Python and PostgreSQL tests and Docker browser smoke tests must pass before Vercel receives the tested source. The release then verifies `/ready`, the deployed revision, the login page security headers, and rejection of anonymous saved-trip access.
