@@ -18,8 +18,8 @@ ENV ZEONWAY_REVISION=$ZEONWAY_REVISION
 WORKDIR /srv
 COPY backend_python/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY backend_python/main.py backend_python/auth.py backend_python/account_flows.py backend_python/bookmarks.py backend_python/hosted.py backend_python/ocm.py backend_python/providers.py backend_python/solver.py backend_python/operator_stations.json ./
-COPY deploy/india.json ./ocm_catalog.json
+COPY backend_python/main.py backend_python/auth.py backend_python/shared_sessions.py backend_python/account_flows.py backend_python/bookmarks.py backend_python/hosted.py backend_python/ocm.py backend_python/providers.py backend_python/solver.py backend_python/operator_stations.json ./
+COPY backend_python/india.json ./ocm_catalog.json
 COPY --from=ui /ui/out ./web
 USER 10001:10001
 EXPOSE 10000

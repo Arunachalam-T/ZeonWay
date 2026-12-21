@@ -1,6 +1,6 @@
 # ZeonWay
 
-[Free demo hosting and CI/CD setup](docs/HOSTING.md) covers the Render Free service, Supabase migration and GitHub Actions release controls.
+[Vercel hosting and CI/CD setup](docs/VERCEL.md) covers the Vercel migration, Supabase shared sessions and release controls. The [Render hosting guide](docs/HOSTING.md) documents the existing service and rollback.
 
 Estimate where and how long to charge an EV on a single corridor. A Next.js 16 / React 19 TypeScript client calls a Python FastAPI backend. The offline demo needs no keys. All road and charging estimates require independent verification before travel.
 
@@ -104,7 +104,7 @@ NEXT_PUBLIC_API_URL defaults to http://127.0.0.1:3000. Rebuild after changes. Ne
 
 ## Scope
 
-The optimizer minimizes constant-power charging time on a fixed drive by looking ahead for faster chargers while protecting reserve. It checks the plan again in kWh. No global route search, traffic-aware stop timing, cost optimization or trip persistence. The legacy implementation had no login or save endpoint. Mappls was checked with live search, road geometry and tiles. Live Supabase verification found 73 active EVs across 17 manufacturers and no publicly readable charging stations or connectors. No AWS deployment or provisioning.
+The optimizer minimizes constant-power charging time on a fixed drive by looking ahead for faster chargers while protecting reserve. It checks the plan again in kWh. Global route search, traffic-aware stop timing and cost optimization are future work. Saved trip inputs are supported. Mappls was checked with live search, road geometry and tiles. Live Supabase verification found 73 active EVs across 17 manufacturers and no publicly readable charging stations or connectors.
 
 Read [architecture and assumptions](docs/ARCHITECTURE.md), [migration and rollback](docs/MIGRATION.md) and [interview questions and resume evidence](docs/INTERVIEW_NOTES.md).
 

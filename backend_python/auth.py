@@ -1,5 +1,6 @@
 """Supabase email authentication and short-lived, opaque browser sessions."""
 import os
+import ipaddress
 import secrets
 import time
 from collections import OrderedDict
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from providers import setting
 
@@ -76,15 +78,44 @@ class Accounts:
         if request.headers.get("origin") not in self.origins or request.headers.get("x-zeonway") != "1":
             raise HTTPException(403, "Open the planner from its configured website.")
 
+    def save_session(self, sid, session):
+        self.sessions[sid] = session
+        if len(self.sessions)>2048:
+            self.sessions.popitem(last=False)
+
+    def delete_session(self, sid):
+        self.sessions.pop(sid, None)
+
+    def revoke_user(self, user_id):
+        for sid, session in list(self.sessions.items()):
+            if session.user_id == user_id:
+                self.delete_session(sid)
+
+    def rename_session(self, sid, name):
+        if sid in self.sessions:
+            self.sessions[sid].name = name
+
+    def healthcheck(self):
+        return None
+
+
+def client_key(request):
+    if os.getenv("VERCEL") == "1":
+        try:
+            return str(ipaddress.ip_address(request.headers.get("x-vercel-forwarded-for", "")))
+        except ValueError:
+            pass
+    return request.client.host if request.client else "unknown"
+
 
 async def require_session(request: Request):
     accounts = request.app.state.accounts
     if accounts.offline:
         return
-    sid, _ = accounts.current(request)
+    sid, _ = await run_in_threadpool(accounts.current, request)
     if request.method == "POST":
         accounts.check_write(request)
-    accounts.throttle(("planner",sid), 60)
+    await run_in_threadpool(accounts.throttle, ("planner",sid), 60)
 
 
 async def exchange(request: Request, form: Credentials, signup: bool):
@@ -92,7 +123,7 @@ async def exchange(request: Request, form: Credentials, signup: bool):
     accounts.check_write(request)
     if accounts.offline:
         raise HTTPException(503,"Accounts are unavailable in the offline demo.")
-    accounts.throttle(("auth", request.client.host if request.client else "unknown"), 8)
+    await run_in_threadpool(accounts.throttle, ("auth", client_key(request)), 8)
     password = form.password.get_secret_value()
     if signup and len(password) < 12:
         raise HTTPException(400,"Use at least 12 characters for your password.")
@@ -100,7 +131,7 @@ async def exchange(request: Request, form: Credentials, signup: bool):
     if not base.startswith("https://"):
         raise HTTPException(503, "Authentication requires HTTPS.")
     url = base + "/auth/v1/" + ("signup" if signup else "token")
-    params = {"redirect_to":request.headers["origin"]} if signup else {"grant_type":"password"}
+    params = {"redirect_to":request.headers["origin"]+"/"} if signup else {"grant_type":"password"}
     try:
         # Isolate provider cookies and never automatically repeat a credential submission.
         async with httpx.AsyncClient(timeout=10) as client:
@@ -128,16 +159,16 @@ async def exchange(request: Request, form: Credentials, signup: bool):
 @router.post("/signup")
 async def signup(request: Request, form: Credentials):
     await exchange(request, form, True)
-    return {"message":"Check your inbox for a confirmation link. Once confirmed, return here to sign in."}
+    return {"message":"If a confirmation is required, check your inbox. If you already have an account, sign in or reset your password."}
 
 
 @router.post("/login")
 async def login(request: Request, response: Response, form: Credentials):
     data = await exchange(request, form, False)
-    return create_session(request, response, data)
+    return await create_session(request, response, data)
 
 
-def create_session(request, response, data):
+async def create_session(request, response, data):
     user = data.get("user")
     ttl = data.get("expires_in")
     if (not isinstance(user, dict) or not user.get("id") or not user.get("email")
@@ -146,13 +177,11 @@ def create_session(request, response, data):
     accounts = request.app.state.accounts
     ttl = min(3600, ttl)
     sid = secrets.token_urlsafe(32)
-    accounts.sessions.pop(request.cookies.get(accounts.cookie), None)
+    await run_in_threadpool(accounts.delete_session, request.cookies.get(accounts.cookie))
     metadata = user.get("user_metadata") or {}
     name = metadata.get("display_name") or metadata.get("full_name")
-    accounts.sessions[sid] = Session(user["email"],time.monotonic()+ttl, str(user["id"]),
-                                    SecretStr(data["access_token"]), name[:60] if isinstance(name,str) else "")
-    if len(accounts.sessions)>2048:
-        accounts.sessions.popitem(last=False)
+    await run_in_threadpool(accounts.save_session, sid, Session(user["email"],time.monotonic()+ttl, str(user["id"]),
+                                    SecretStr(data["access_token"]), name[:60] if isinstance(name,str) else ""))
     response.set_cookie(accounts.cookie,sid,max_age=ttl,httponly=True,secure=accounts.secure,
                         samesite="strict",path="/")
     return {"email":user["email"], "expiresIn":ttl}
@@ -160,7 +189,7 @@ def create_session(request, response, data):
 
 @router.get("/session")
 async def session(request: Request):
-    _, current = request.app.state.accounts.current(request)
+    _, current = await run_in_threadpool(request.app.state.accounts.current, request)
     return {"email":current.email, "name":current.name, "expiresIn":max(1,int(current.expires-time.monotonic()))}
 
 
@@ -168,6 +197,6 @@ async def session(request: Request):
 async def logout(request: Request, response: Response):
     accounts = request.app.state.accounts
     accounts.check_write(request)
-    accounts.sessions.pop(request.cookies.get(accounts.cookie), None)
+    await run_in_threadpool(accounts.delete_session, request.cookies.get(accounts.cookie))
     response.delete_cookie(accounts.cookie,path="/",secure=accounts.secure,httponly=True,samesite="strict")
     return {"signedOut":True}

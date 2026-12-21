@@ -8,8 +8,9 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from starlette.concurrency import run_in_threadpool
 
-from auth import create_session
+from auth import client_key, create_session
 from providers import setting
 
 router = APIRouter(prefix="/api/v1/auth", tags=["account"])
@@ -62,12 +63,12 @@ async def provider(method, path, body=None, token=None, params=None):
     raise HTTPException(502,"Unable to reach the account service.")
 
 
-def guard(request):
+async def guard(request):
     accounts = request.app.state.accounts
     accounts.check_write(request)
     if accounts.offline:
         raise HTTPException(503,"Offline demo")
-    accounts.throttle(("auth",request.client.host if request.client else "unknown"),8)
+    await run_in_threadpool(accounts.throttle,("auth",client_key(request)),8)
     return accounts
 
 
@@ -83,8 +84,8 @@ async def enabled(request:Request):
     return {"google":accounts.google_enabled}
 
 
-def begin(request, response, kind):
-    accounts = guard(request)
+async def begin(request, response, kind):
+    accounts = await guard(request)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     response.set_cookie(accounts.cookie+"_flow", kind+"."+verifier, max_age=3600,
@@ -94,15 +95,27 @@ def begin(request, response, kind):
 
 @router.post("/recover")
 async def recover(request:Request,response:Response,form:Email):
-    challenge = begin(request,response,"recover")
+    challenge = await begin(request,response,"recover")
     await provider("POST","recover",{"email":form.email,**challenge},
                    params={"redirect_to":request.headers["origin"]+"/"})
     return {"message":"If this email has an account, open the latest reset link in this browser."}
 
 
+@router.post("/resend")
+async def resend(request: Request, form: Email):
+    await guard(request)
+    try:
+        await provider("POST", "resend", {"type": "signup", "email": form.email},
+                       params={"redirect_to": request.headers["origin"]+"/"})
+    except HTTPException as exc:
+        if exc.status_code != 400:
+            raise
+    return {"message": "If the account is awaiting confirmation, check your inbox for the latest link."}
+
+
 @router.post("/google")
 async def google(request:Request,response:Response):
-    params = begin(request,response,"google")
+    params = await begin(request,response,"google")
     if not (await enabled(request))["google"]:
         raise HTTPException(503,"Google sign-in is disabled in Supabase.")
     params.update(provider="google",redirect_to=request.headers["origin"]+"/")
@@ -116,7 +129,7 @@ async def flow(request:Request):
 
 
 async def redeem(request, response, kind, code):
-    accounts = guard(request)
+    accounts = await guard(request)
     cookie = accounts.cookie+"_flow"
     mode,_,verifier = request.cookies.get(cookie,"").partition(".")
     if mode!=kind or not verifier:
@@ -130,7 +143,7 @@ async def redeem(request, response, kind, code):
 @router.post("/google/finish")
 async def finish_google(request:Request,response:Response,form:Callback):
     data = await redeem(request,response,"google",form.code)
-    return create_session(request,response,data)
+    return await create_session(request,response,data)
 
 
 @router.post("/reset")
@@ -144,19 +157,17 @@ async def reset(request:Request,response:Response,form:Reset):
         raise HTTPException(400,"Invalid password reset link.")
     await provider("PUT","user",{"password":password},token=data["access_token"])
     accounts = request.app.state.accounts
-    for sid,session in list(accounts.sessions.items()):
-        if session.user_id == str(uid):
-            accounts.sessions.pop(sid,None)
+    await run_in_threadpool(accounts.revoke_user, str(uid))
     return {"message":"Password changed. Sign in with your new password."}
 
 
 @router.post("/profile")
 async def profile(request:Request,form:Profile):
-    accounts = guard(request)
-    _, user = accounts.current(request)
+    accounts = await guard(request)
+    sid, user = await run_in_threadpool(accounts.current, request)
     result = await provider("PUT","user",{"data":{"display_name":form.name}},
                             token=user.token.get_secret_value())
     if str(result.get("id")) != user.user_id:
         raise HTTPException(502,"Could not verify profile update.")
-    user.name = form.name
-    return {"name":user.name}
+    await run_in_threadpool(accounts.rename_session, sid, form.name)
+    return {"name":form.name}
